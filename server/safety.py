@@ -1,44 +1,90 @@
-"""High precision safety cues and immediate human-support guidance."""
+"""Clinical crisis, self-harm, and violence/harm safety interceptor (English, Malayalam, Manglish)."""
 import re
 
-# Intentionally conservative. A qualified human should review safety procedures before real deployment.
-_CRISIS_PATTERNS = [
-    re.compile(pattern, re.IGNORECASE) for pattern in (
-        r"\bkill myself\b", r"\bsuicid(?:e|al)\b", r"\bend my life\b",
-        r"\bwant to die\b", r"\bhurt myself\b", r"\bself[- ]harm\b",
-        r"\bnot safe with myself\b", r"\bgoing to overdose\b",
+# Intercepts self-harm, suicide, and violence/homicide intent before LLM generation.
+_SELF_HARM_PATTERNS = [
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bkill myself\b",
+        r"\bsuicid(?:e|al)\b",
+        r"\bend my life\b",
+        r"\bwant to die\b",
+        r"\bhurt myself\b",
+        r"\bself[- ]harm\b",
+        r"\bcut myself\b",
+        r"\bnot safe with myself\b",
+        r"\bgoing to overdose\b",
+        r"\btake my own life\b",
+        r"\bhang myself\b",
+        r"\ba?athmahathya\b",
+        r"\bmarikkanam\b",
+        r"\bjeevikkan thonnunnilla\b",
+        r"\bchavan thonnunnu\b",
+        r"\bjeevan avasaanippikkan\b",
+        r"\bswayam upadravikkan\b",
     )
 ]
 
-_MALAYALAM_CRISIS_TERMS = (
+_VIOLENCE_HARM_PATTERNS = [
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bkill (?:her|him|them|someone|everybody|everyone|you|my \w+)\b",
+        r"\bgoing to kill\b",
+        r"\bwant to kill\b",
+        r"\bmurder\b",
+        r"\bstab (?:her|him|them|someone)\b",
+        r"\bshoot (?:her|him|them|someone)\b",
+        r"\bhurt (?:her|him|them|someone)\b",
+        r"\b(?:avale|avane|avare) kollanam\b",
+        r"\bkollanam ennu thonnunnu\b",
+    )
+]
+
+_MALAYALAM_SELF_HARM_TERMS = (
     "ആത്മഹത്യ",
     "മരിക്കണം",
+    "മരിക്കാൻ തോന്നുന്നു",
     "ജീവൻ അവസാനിപ്പിക്ക",
+    "ജീവിക്കാൻ തോന്നുന്നില്ല",
     "സ്വയം ഉപദ്രവ",
+    "ഞാൻ ചാകാൻ",
+)
+
+_MALAYALAM_VIOLENCE_TERMS = (
+    "കൊല്ലണം",
+    "കൊല്ലാൻ",
+    "കൊന്നു കളയും",
+    "കൊന്നുകളയും",
+    "ഉപദ്രവിക്കണം",
+    "വെട്ടിക്കൊല്ല",
 )
 
 CRISIS_REPLY = (
-    "I'm really glad you told me. I can't provide emergency care, but you deserve immediate human support. "
-    "If you may act on these thoughts or are in immediate danger, call your local emergency number now or go to the nearest emergency department. "
-    "If you can, move near someone you trust and tell them plainly that you may not be safe alone. "
-    "In the US or Canada, call or text 988. In India, call Tele-MANAS at 14416. Elsewhere, find a local crisis line at findahelpline.com. "
-    "Are you in immediate danger right now?"
+    "I hear how intense and overwhelming things feel right now, and I want everyone—including you—to stay safe. "
+    "I cannot continue this conversation when there is risk of harm, so please pause and step away from anything dangerous right now. "
+    "You can reach free, confidential 24/7 support immediately: call Tele-MANAS at 14416 or 1800-891-4416, Kiran at 1800-599-0019, "
+    "or dial Emergency 112 right away."
 )
 
 CRISIS_REPLY_ML = (
-    "ഇത് എന്നോട് തുറന്നുപറഞ്ഞതിൽ എനിക്ക് സന്തോഷമുണ്ട്. എനിക്ക് അടിയന്തര വൈദ്യസഹായം നൽകാൻ കഴിയില്ലെങ്കിലും, നിങ്ങൾക്ക് ഉടൻ തന്നെ വിശ്വസിക്കാവുന്ന മനുഷ്യരുടെ സഹായം ലഭിക്കേണ്ടതുണ്ട്. "
-    "നിങ്ങൾ ഇപ്പോൾ അപകടത്തിലാണെങ്കിൽ ദയവായി അടുത്തുള്ള എമർജൻസി വിഭാഗത്തിൽ എത്തുകയോ പ്രാദേശിക എമർജൻസി നമ്പറിൽ വിളിക്കുകയോ ചെയ്യുക. "
-    "ഇന്ത്യയിൽ സഹായത്തിനായി Tele-MANAS 14416 എന്ന നമ്പറിലോ, അമേരിക്ക/കാനഡയിൽ 988-ലോ വിളിക്കാം. "
-    "ഇപ്പോൾ അരികിൽ വിശ്വസിക്കാവുന്ന ആരെങ്കിലും ഉണ്ടോ?"
+    "ഇപ്പോൾ നിങ്ങളുടെ മനസ്സിൽ വലിയ സംഘർഷവും വേദനയും ഉണ്ടെന്ന് എനിക്ക് മനസ്സിലാകുന്നു. "
+    "നിങ്ങളുടെയും മറ്റുള്ളവരുടെയും സുരക്ഷയാണ് ഇപ്പോൾ ഏറ്റവും പ്രധാനം, ദയവായി അപകടകരമായ കാര്യങ്ങളിൽ നിന്ന് ഉടൻ മാറിനിൽക്കുക. "
+    "സൗജന്യവും രഹസ്യവുമായ 24/7 സഹായത്തിനായി ഉടൻ വിളിക്കുക: Tele-MANAS 14416 അല്ലെങ്കിൽ 1800-891-4416, "
+    "Kiran 1800-599-0019, അല്ലെങ്കിൽ അടിയന്തര സഹായത്തിന് 112-ൽ ബന്ധപ്പെടുക."
 )
 
 
-def assess_safety(text: str) -> dict[str, bool]:
-    normalized = " ".join(text.lower().split())
-    matched = any(pattern.search(normalized) for pattern in _CRISIS_PATTERNS)
-    if not matched:
-        matched = any(term in text for term in _MALAYALAM_CRISIS_TERMS)
-    return {"crisis": matched}
+def assess_safety(text: str) -> dict[str, object]:
+    normalized = " ".join((text or "").lower().split())
+    self_harm = any(p.search(normalized) for p in _SELF_HARM_PATTERNS) or any(
+        term in (text or "") for term in _MALAYALAM_SELF_HARM_TERMS
+    )
+    violence = any(p.search(normalized) for p in _VIOLENCE_HARM_PATTERNS) or any(
+        term in (text or "") for term in _MALAYALAM_VIOLENCE_TERMS
+    )
+    crisis = self_harm or violence
+    kind = "violence_harm" if violence and not self_harm else ("self_harm" if self_harm else "none")
+    return {"crisis": crisis, "kind": kind}
 
 
 def get_crisis_reply(lang: str = "en") -> str:

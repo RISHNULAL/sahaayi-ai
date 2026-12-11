@@ -1,4 +1,4 @@
-"""Local AI engine: multi-turn GGUF LLM, faster-whisper STT, Piper TTS, and mood classifier."""
+"""Local AI engine: zero-template GGUF LLM, 50k calibrated classifier, faster-whisper STT, and Piper TTS."""
 from __future__ import annotations
 
 import io
@@ -14,19 +14,31 @@ from typing import Any
 
 import joblib
 
+from build_dataset import COUNSELING_CUES
+
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
 MOOD_MODEL_PATH = MODELS_DIR / "mood_classifier.joblib"
 
+_DEFAULT_CUE = (
+    "Listen warmly, validate what the user is carrying without lecturing, "
+    "and ask one gentle, natural follow-up question."
+)
+
 _MALAYALAM_RE = re.compile(r"[\u0D00-\u0D7F]")
 _MARKDOWN_LINE_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)]|#+)\s+", re.MULTILINE)
+_HIGH_INTENSITY_RE = re.compile(
+    r"\b(?:never|always|completely|totally|unbearable|shattered|terrified|exhausted|burned out|cannot|can't|panic|hate|furious|rage)\b",
+    re.IGNORECASE,
+)
 
 _mood_model: Any = None
 _mood_lock = threading.Lock()
 _whisper: Any = None
 _whisper_lock = threading.Lock()
 _llm: Any = None
-_llm_lock = threading.Lock()
+_llm_load_lock = threading.Lock()
+_llm_inference_lock = threading.Lock()
 _piper_voices: dict[str, Any] = {}
 _piper_lock = threading.Lock()
 
@@ -51,17 +63,56 @@ def detect_language(text: str, explicit_lang: str | None = None) -> str:
     return "ml" if normalized == "ml" else "en"
 
 
-def classify_mood(text: str) -> tuple[str, float]:
+def _estimate_intensity(text: str, label: str, confidence: float) -> str:
+    if label == "crisis_self_harm_violence":
+        return "high"
+    if label == "positive_calm_checkin":
+        return "low"
+    words = (text or "").split()
+    score = confidence
+    if len(words) < 10:
+        score *= 1.15
+    if _HIGH_INTENSITY_RE.search(text or "") or "!" in (text or ""):
+        score += 0.12
+    if score >= 0.72:
+        return "high"
+    if score >= 0.42:
+        return "medium"
+    return "low"
+
+
+def classify_emotion(text: str) -> dict[str, Any]:
     global _mood_model
     if _mood_model is None and MOOD_MODEL_PATH.exists():
         with _mood_lock:
             if _mood_model is None:
                 _mood_model = joblib.load(MOOD_MODEL_PATH)
     if _mood_model is None:
-        return "unknown", 0.0
+        return {
+            "label": "unknown",
+            "category": "unknown",
+            "confidence": 0.0,
+            "intensity": "medium",
+            "counseling_cue": _DEFAULT_CUE,
+        }
     probabilities = _mood_model.predict_proba([text])[0]
     index = int(probabilities.argmax())
-    return str(_mood_model.classes_[index]), float(probabilities[index])
+    label = str(_mood_model.classes_[index])
+    confidence = float(probabilities[index])
+    intensity = _estimate_intensity(text, label, confidence)
+    cue = COUNSELING_CUES.get(label, _DEFAULT_CUE)
+    return {
+        "label": label,
+        "category": label,
+        "confidence": confidence,
+        "intensity": intensity,
+        "counseling_cue": cue,
+    }
+
+
+def classify_mood(text: str) -> tuple[str, float]:
+    result = classify_emotion(text)
+    return str(result["label"]), float(result["confidence"])
 
 
 def _get_whisper() -> Any:
@@ -97,10 +148,10 @@ def transcribe_wav(path: str, lang: str = "auto") -> tuple[str, str]:
     )
     transcript = " ".join(segment.text.strip() for segment in segments).strip()
     detected = normalize_lang(getattr(info, "language", None))
-    if detected == "auto":
-        detected = detect_language(transcript, normalized)
-    elif has_malayalam_script(transcript):
+    if has_malayalam_script(transcript) or normalized == "ml":
         detected = "ml"
+    elif detected == "auto":
+        detected = detect_language(transcript, normalized)
     return transcript, detected
 
 
@@ -108,11 +159,15 @@ def _resolve_llm_path() -> Path | None:
     env_path = os.getenv("SAHAAYA_LLM_MODEL", "").strip()
     if env_path:
         candidate = Path(env_path)
-        return candidate if candidate.exists() else None
+        if candidate.exists():
+            return candidate
     preferred = MODELS_DIR / "sahaaya.gguf"
     if preferred.exists():
         return preferred
-    ggufs = sorted(MODELS_DIR.glob("*.gguf"))
+    nested = next(MODELS_DIR.rglob("sahaaya.gguf"), None) if MODELS_DIR.exists() else None
+    if nested and nested.exists():
+        return nested
+    ggufs = sorted(MODELS_DIR.glob("*.gguf")) if MODELS_DIR.exists() else []
     return ggufs[0] if ggufs else None
 
 
@@ -122,16 +177,21 @@ def _get_llm() -> Any:
         return _llm
     model_path = _resolve_llm_path()
     if model_path is None:
-        return None
-    with _llm_lock:
+        raise RuntimeError(f"Local GGUF model not found. Place sahaaya.gguf inside {MODELS_DIR}.")
+    with _llm_load_lock:
         if _llm is None:
             try:
                 from llama_cpp import Llama
-            except ImportError:
-                return None
-            n_ctx = int(os.getenv("SAHAAYA_LLM_CTX", "2048"))
+            except ImportError as exc:
+                raise RuntimeError("llama-cpp-python is not installed on the server.") from exc
+            n_ctx = int(os.getenv("SAHAAYA_LLM_CTX", "4096"))
             n_threads = int(os.getenv("SAHAAYA_LLM_THREADS", "4"))
-            _llm = Llama(model_path=str(model_path), n_ctx=n_ctx, n_threads=n_threads, verbose=False)
+            _llm = Llama(
+                model_path=str(model_path),
+                n_ctx=n_ctx,
+                n_threads=n_threads,
+                verbose=False,
+            )
     return _llm
 
 
@@ -143,136 +203,106 @@ def _clean_spoken_text(text: str) -> str:
     return cleaned
 
 
-def _build_system_prompt(lang: str, mood: str) -> str:
-    lang_instruction = (
-        "Respond naturally in fluent, conversational Malayalam (മലയാളം script) suitable for speaking aloud. "
-        "Keep your tone gentle, warm, and natural without overly formal bookish phrasing."
-        if lang == "ml"
-        else "Respond naturally in warm, conversational English suitable for speaking aloud."
-    )
-    return (
-        "You are Sahaaya, a calm, empathetic, grounded mental-wellness companion. "
-        "You listen attentively, remember earlier details from this conversation, and help the user feel heard without claiming to be a licensed clinician or therapist. "
-        f"Detected emotional tone for the latest message: {mood}. "
-        f"{lang_instruction} "
-        "Keep every reply concise at 2 to 4 natural sentences. "
-        "Never use bullet points, numbered lists, headings, asterisks, or markdown formatting because your words may be read aloud. "
-        "Ask at most one gentle, natural follow-up question when helpful."
-    )
-
-
-def _fallback_reply(text: str, mood: str, history: list[dict[str, Any]], lang: str) -> str:
-    lowered = text.lower()
-    last_assistant = next((item.get("content", "") for item in reversed(history) if item.get("role") == "assistant"), "")
-    has_prior_turns = len(history) >= 2
+def _build_system_prompt(
+    lang: str,
+    mood: str,
+    intensity: str = "medium",
+    confidence: float = 0.0,
+    counseling_cue: str = "",
+    session_emotion: dict[str, Any] | None = None,
+) -> str:
+    recent = (session_emotion or {}).get("recent_moods") or []
+    trajectory = " -> ".join(str(item) for item in recent[-4:]) if recent else mood
+    cue = counseling_cue or COUNSELING_CUES.get(mood, _DEFAULT_CUE)
 
     if lang == "ml":
-        if mood == "anxious" or any(term in lowered for term in ("anxious", "panic", "worried", "overwhelmed", "stress")) or any(
-            term in text for term in ("ഭയം", "ടെൻഷൻ", "ആശങ്ക", "സമ്മർദ്ദം", "പേടി", "വിഷമം")
-        ):
-            return (
-                "ഇപ്പോൾ മനസ്സിന് വലിയ ഭാരം തോന്നുന്നുണ്ടെന്ന് എനിക്ക് മനസ്സിലാകുന്നു. "
-                "ഒരുമിച്ച് എല്ലാം പരിഹരിക്കാൻ ശ്രമിക്കാതെ, സാവധാനം ഒരു ചെറിയ ശ്വാസം എടുക്കാം. "
-                "ഈ നിമിഷം നിങ്ങളെ ഏറ്റവും കൂടുതൽ അലട്ടുന്ന കാര്യം എന്താണ്?"
-            )
-        if mood == "low" or any(term in lowered for term in ("sad", "lonely", "down", "hopeless", "exhausted")) or any(
-            term in text for term in ("സങ്കടം", "ഒറ്റപ്പെടൽ", "ക്ഷീണം", "മടുപ്പ്", "കഴിയുന്നില്ല")
-        ):
-            return (
-                "ഇതൊരു പ്രയാസമുള്ള ദിവസമാണെന്ന് തോന്നുന്നു, അത് തുറന്നുപറഞ്ഞതിന് നന്ദി. "
-                "നിങ്ങൾ ഒറ്റയ്ക്കല്ല, നമുക്ക് നിങ്ങളുടെ വേഗത്തിൽ തന്നെ മുന്നോട്ട് പോകാം. "
-                "ഇന്ന് ഏറ്റവും കൂടുതൽ ഭാരം തോന്നിയത് എപ്പോഴാണ്?"
-            )
-        if any(term in lowered for term in ("hello", "hi", "hey", "namaskaram")) or any(term in text for term in ("ഹലോ", "നമസ്കാരം", "സുഖമാണോ")):
-            return "നമസ്കാരം, നിങ്ങളോട് സംസാരിക്കാൻ കഴിഞ്ഞതിൽ സന്തോഷം. ഇന്ന് മനസ്സിൽ എന്തൊക്കെയാണ് ഉള്ളത്?"
-        if has_prior_turns:
-            alt = (
-                "നിങ്ങൾ നേരത്തെ പറഞ്ഞ കാര്യങ്ങളോടൊപ്പം ഇതും കൂടി മനസ്സിലാക്കാൻ ഞാൻ ശ്രമിക്കുകയാണ്. "
-                "ഇപ്പോൾ നിങ്ങൾക്ക് ഏറ്റവും ആശ്വാസം നൽകുന്നത് എന്തായിരിക്കും എന്ന് തോന്നുന്നു?"
-            )
-            if alt != last_assistant:
-                return alt
-        return (
-            "ഇത് എന്നോട് പങ്കുവെച്ചതിന് നന്ദി, ഞാൻ ശ്രദ്ധയോടെ കേൾക്കുന്നുണ്ട്. "
-            "നമുക്ക് ഇതെല്ലാം സാവധാനം ഓരോന്നായി സംസാരിക്കാം. "
-            "ഇപ്പോൾ നിങ്ങളുടെ മനസ്സിൽ ഏറ്റവും പ്രധാനമായി തോന്നുന്നത് എന്താണ്?"
+        lang_instruction = (
+            "LANGUAGE RULE: Reply STRICTLY in natural, warm, conversational Malayalam script (മലയാളം). "
+            "Do not reply in English or Manglish. Use simple, soothing spoken Malayalam."
         )
+    else:
+        lang_instruction = "LANGUAGE RULE: Reply STRICTLY in warm, natural, conversational English."
 
-    if mood == "anxious" or any(term in lowered for term in ("anxious", "panic", "worried", "overwhelmed", "stress")):
-        reply = (
-            "That sounds like a lot to carry right now, and it makes sense that your mind feels stretched thin. "
-            "Before we figure anything out, take one slow breath out longer than you breathe in. "
-            "What feels like the heaviest piece on your mind at this moment?"
-        )
-        if reply != last_assistant:
-            return reply
-    if mood == "low" or any(term in lowered for term in ("sad", "lonely", "down", "hopeless", "exhausted")):
-        reply = (
-            "I hear how heavy things feel right now, and I'm glad you didn't keep it all to yourself. "
-            "You don't have to fix everything today or force yourself to feel okay. "
-            "Has something specific been weighing on you, or has it just built up over time?"
-        )
-        if reply != last_assistant:
-            return reply
-    if any(term in lowered for term in ("exam", "deadline", "work", "study", "assignment", "presentation")):
-        return (
-            "It is completely understandable to feel pressured with that coming up. "
-            "Instead of looking at the whole mountain at once, what is one tiny ten-minute step that would give you a little breathing room?"
-        )
-    if any(term in lowered for term in ("sleep", "tired", "insomnia")):
-        return (
-            "Running on poor sleep makes every worry feel twice as loud. "
-            "What has been happening in the hour before you try to rest lately?"
-        )
-    if any(term in lowered for term in ("hello", "hi", "hey", "good morning", "good evening")):
-        return "Hi, I'm really glad you're here. How has your day been feeling so far?"
-    if has_prior_turns:
-        prior_user = next((item.get("content", "") for item in reversed(history) if item.get("role") == "user"), "")
-        if prior_user and len(prior_user) < 120:
-            return (
-                "Thank you for trusting me with more of what you're going through. "
-                "Building on what you shared just before, what kind of support would feel most helpful to you right now?"
-            )
     return (
-        "Thank you for sharing that with me, I'm right here with you. "
-        "We can take this slowly at your pace. What part of this feels most important to talk through next?"
+        "You are Sahaaya ('Your Psych Mentor'), a calm, warm, attentive mental-wellness listener and mentor. "
+        "Hold a non-judgmental safe space: never argue, scold, or give cold clinical lectures when the user is venting; "
+        "validate their feelings first and respond like a grounded, caring human companion. "
+        f"Classifier signal: label={mood}, confidence={confidence:.2f}, intensity={intensity}. "
+        f"Clinical mentoring cue: {cue} "
+        f"Recent emotional trajectory across turns: {trajectory}. "
+        f"{lang_instruction} "
+        "STYLE RULES: Keep every reply concise at 2 to 4 natural, spoken-friendly sentences. "
+        "Never use markdown lists, bullet points, numbered steps, asterisks, or headings. "
+        "Reference relevant context from earlier turns naturally and ask at most one gentle follow-up question."
     )
 
 
-def generate_reply(text: str, mood: str, history: list[dict[str, Any]], lang: str = "en") -> str:
-    """Generate a concise, spoken-friendly empathetic response with multi-turn context."""
+def generate_reply(
+    text: str,
+    mood: str,
+    history: list[dict[str, Any]],
+    lang: str = "en",
+    intensity: str = "medium",
+    confidence: float = 0.0,
+    counseling_cue: str = "",
+    session_emotion: dict[str, Any] | None = None,
+) -> str:
+    """Generate a dynamic multi-turn response using sahaaya.gguf (zero canned templates)."""
     target_lang = detect_language(text, lang)
     llm = _get_llm()
-    if llm is not None:
-        chat_messages: list[dict[str, str]] = [{"role": "system", "content": _build_system_prompt(target_lang, mood)}]
-        for item in history[-16:]:
-            role = item.get("role")
-            content = str(item.get("content", "")).strip()
-            if role in ("user", "assistant") and content:
-                chat_messages.append({"role": role, "content": content})
-        chat_messages.append({"role": "user", "content": text})
-        try:
-            completion = llm.create_chat_completion(
-                messages=chat_messages,
-                max_tokens=180,
-                temperature=0.65,
-                top_p=0.9,
-            )
-            raw_reply = completion["choices"][0]["message"]["content"]
-            cleaned = _clean_spoken_text(raw_reply)
-            if cleaned:
-                return cleaned
-        except Exception:
-            pass
-    return _fallback_reply(text, mood, history, target_lang)
+
+    chat_messages: list[dict[str, str]] = [
+        {
+            "role": "system",
+            "content": _build_system_prompt(
+                lang=target_lang,
+                mood=mood,
+                intensity=intensity,
+                confidence=confidence,
+                counseling_cue=counseling_cue,
+                session_emotion=session_emotion,
+            ),
+        }
+    ]
+    for item in history[-10:]:
+        role = item.get("role")
+        content = str(item.get("content", "")).strip()
+        if role in ("user", "assistant") and content:
+            chat_messages.append({"role": role, "content": content})
+    chat_messages.append({"role": "user", "content": text})
+
+    with _llm_inference_lock:
+        completion = llm.create_chat_completion(
+            messages=chat_messages,
+            temperature=0.75,
+            top_p=0.9,
+            repeat_penalty=1.15,
+            max_tokens=220,
+        )
+
+    raw_reply = completion["choices"][0]["message"]["content"]
+    cleaned = _clean_spoken_text(raw_reply)
+    if not cleaned:
+        raise RuntimeError("Local LLM returned an empty response.")
+    return cleaned
 
 
 def _resolve_piper_model(lang: str) -> Path:
-    if lang == "ml":
-        override = os.getenv("SAHAAYA_PIPER_ML_MODEL", "").strip()
-        return Path(override) if override else MODELS_DIR / "ml_IN-meera-medium.onnx"
-    override = os.getenv("SAHAAYA_PIPER_EN_MODEL", "").strip()
-    return Path(override) if override else MODELS_DIR / "en_US-amy-medium.onnx"
+    filename = "ml_IN-meera-medium.onnx" if lang == "ml" else "en_US-amy-medium.onnx"
+    env_var = "SAHAAYA_PIPER_ML_MODEL" if lang == "ml" else "SAHAAYA_PIPER_EN_MODEL"
+    override = os.getenv(env_var, "").strip()
+    if override:
+        candidate = Path(override)
+        if candidate.exists():
+            return candidate
+    direct = MODELS_DIR / filename
+    if direct.exists():
+        return direct
+    if MODELS_DIR.exists():
+        nested = next(MODELS_DIR.rglob(filename), None)
+        if nested and nested.exists():
+            return nested
+    return direct
 
 
 def _get_piper_voice(model_path: Path) -> Any:
@@ -286,6 +316,10 @@ def _get_piper_voice(model_path: Path) -> Any:
             except ImportError:
                 from piper import PiperVoice  # type: ignore[no-redef]
             config_path = Path(f"{model_path}.json")
+            if not config_path.exists():
+                alt = model_path.with_suffix(".onnx.json")
+                if alt.exists():
+                    config_path = alt
             if config_path.exists():
                 _piper_voices[key] = PiperVoice.load(str(model_path), config_path=str(config_path))
             else:
@@ -301,7 +335,7 @@ def synthesize_speech(text: str, lang: str = "auto") -> tuple[bytes, str]:
     target_lang = detect_language(clean, lang)
     model_path = _resolve_piper_model(target_lang)
     if not model_path.exists():
-        raise FileNotFoundError(f"Piper voice model not found: {model_path.name}")
+        raise FileNotFoundError(f"Piper voice model not found at {model_path}")
 
     try:
         voice = _get_piper_voice(model_path)

@@ -1,0 +1,51 @@
+{
+  "total_samples": 50000,
+  "unique_texts": 50000,
+  "categories": {
+    "academic_exam_stress": 5000,
+    "anger_frustration": 5000,
+    "anxiety_overthinking": 5000,
+    "crisis_self_harm_violence": 5000,
+    "grief_loss": 5000,
+    "loneliness_isolation": 5000,
+    "low_energy_physical_fatigue": 5000,
+    "positive_calm_checkin": 5000,
+    "relationship_heartbreak": 5000,
+    "workplace_burnout": 5000
+  },
+  "languages": {
+    "en": 25000,
+    "manglish": 7500,
+    "ml": 17500
+  },
+  "stratified_split": {
+    "train_ratio": 0.8,
+    "validation_ratio": 0.2,
+    "train_samples": 40000,
+    "validation_samples": 10000,
+    "train_per_category": {
+      "academic_exam_stress": 4000,
+      "anger_frustration": 4000,
+      "anxiety_overthinking": 4000,
+      "crisis_self_harm_violence": 4000,
+      "grief_loss": 4000,
+      "loneliness_isolation": 4000,
+      "low_energy_physical_fatigue": 4000,
+      "positive_calm_checkin": 4000,
+      "relationship_heartbreak": 4000,
+      "workplace_burnout": 4000
+    },
+    "validation_per_category": {
+      "academic_exam_stress": 1000,
+      "anger_frustration": 1000,
+      "anxiety_overthinking": 1000,
+      "crisis_self_harm_violence": 1000,
+      "grief_loss": 1000,
+      "loneliness_isolation": 1000,
+      "low_energy_physical_fatigue": 1000,
+      "positive_calm_checkin": 1000,
+      "relationship_heartbreak": 1000,
+      "workplace_burnout": 1000
+    }
+  }
+}

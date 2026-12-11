@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 import database
 from ai_engine import (
-    classify_mood,
+    classify_emotion,
     detect_language,
     generate_reply,
     normalize_lang,
@@ -25,7 +25,7 @@ from safety import assess_safety, get_crisis_reply
 
 MAX_TEXT_CHARS = 4000
 MAX_AUDIO_BYTES = 12 * 1024 * 1024
-MAX_HISTORY = 20  # Last 10 user/assistant turns
+MAX_HISTORY = 10  # Last 10 messages passed into create_chat_completion()
 ALLOWED_AUDIO_TYPES = {
     "audio/webm",
     "audio/ogg",
@@ -38,7 +38,7 @@ ALLOWED_AUDIO_TYPES = {
     "application/octet-stream",
 }
 
-app = FastAPI(title="Sahaaya — Your Psych Mentor", version="2.0.0", docs_url=None, redoc_url=None)
+app = FastAPI(title="Sahaaya — Your Psych Mentor", version="2.1.0", docs_url=None, redoc_url=None)
 origins = [value.strip().rstrip("/") for value in os.getenv("SAHAAYA_ALLOWED_ORIGINS", "*").split(",") if value.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -97,37 +97,77 @@ def process_message(
     if not message:
         raise HTTPException(status_code=422, detail="Please enter a message.")
 
+    database.initialize()
     reply_lang = detect_language(message, lang)
     safety = assess_safety(message)
     if safety["crisis"]:
         crisis_reply = get_crisis_reply(reply_lang)
-        database.add_message(session_id, "user", message, persist=save_history)
-        database.add_message(session_id, "assistant", crisis_reply, persist=save_history)
+        database.add_message(session_id, "user", message, mood="crisis_self_harm_violence", intensity="high")
+        database.add_message(session_id, "assistant", crisis_reply, mood="crisis_self_harm_violence", intensity="high")
         audio_b64 = _safe_synthesize_base64(crisis_reply, reply_lang) if speak else ""
         return {
             "reply": crisis_reply,
-            "mood": "support needed",
+            "mood": "crisis_self_harm_violence",
+            "intensity": "high",
             "confidence": 1.0,
             "crisis": True,
             "lang": reply_lang,
             "audio_base64": audio_b64,
         }
 
-    mood, confidence = classify_mood(message)
-    history = database.get_messages(session_id, MAX_HISTORY, persist=save_history)
-    reply = generate_reply(message, mood, history, lang=reply_lang)
-    final_lang = detect_language(reply, reply_lang)
+    emotion = classify_emotion(message)
+    mood = str(emotion["label"])
+    confidence = float(emotion["confidence"])
+    intensity = str(emotion["intensity"])
+    counseling_cue = str(emotion["counseling_cue"])
 
-    database.add_message(session_id, "user", message, persist=save_history)
-    database.add_message(session_id, "assistant", reply, persist=save_history)
+    # If the trained classifier flags crisis_self_harm_violence with high confidence, intercept safely as well.
+    if mood == "crisis_self_harm_violence" and confidence >= 0.85:
+        crisis_reply = get_crisis_reply(reply_lang)
+        database.add_message(session_id, "user", message, mood="crisis_self_harm_violence", intensity="high")
+        database.add_message(session_id, "assistant", crisis_reply, mood="crisis_self_harm_violence", intensity="high")
+        audio_b64 = _safe_synthesize_base64(crisis_reply, reply_lang) if speak else ""
+        return {
+            "reply": crisis_reply,
+            "mood": "crisis_self_harm_violence",
+            "intensity": "high",
+            "confidence": round(confidence, 3),
+            "crisis": True,
+            "lang": reply_lang,
+            "counseling_cue": counseling_cue,
+            "audio_base64": audio_b64,
+        }
+
+    history = database.get_messages(session_id, MAX_HISTORY)
+    session_emotion = database.get_session_emotion(session_id)
+
+    try:
+        reply = generate_reply(
+            message,
+            mood=mood,
+            history=history,
+            lang=reply_lang,
+            intensity=intensity,
+            confidence=confidence,
+            counseling_cue=counseling_cue,
+            session_emotion=session_emotion,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    final_lang = detect_language(reply, reply_lang)
+    database.add_message(session_id, "user", message, mood=mood, intensity=intensity)
+    database.add_message(session_id, "assistant", reply, mood=mood, intensity=intensity)
 
     audio_b64 = _safe_synthesize_base64(reply, final_lang) if speak else ""
     return {
         "reply": reply,
         "mood": mood,
+        "intensity": intensity,
         "confidence": round(confidence, 3),
         "crisis": False,
         "lang": final_lang,
+        "counseling_cue": counseling_cue,
         "audio_base64": audio_b64,
     }
 
@@ -174,7 +214,8 @@ def history(session_id: str) -> dict[str, object]:
         raise HTTPException(status_code=403, detail="Conversation history is disabled by the server.")
     if not _valid_session(session_id):
         raise HTTPException(status_code=422, detail="Invalid session id.")
-    return {"messages": database.get_messages(session_id, 100, persist=True, ephemeral_fallback=False)}
+    database.initialize()
+    return {"messages": database.get_messages(session_id, 100)}
 
 
 @app.delete("/history/{session_id}")
@@ -182,6 +223,7 @@ def history(session_id: str) -> dict[str, object]:
 def delete_history(session_id: str) -> dict[str, bool]:
     if not _valid_session(session_id):
         raise HTTPException(status_code=422, detail="Invalid session id.")
+    database.initialize()
     database.clear_session(session_id)
     return {"deleted": True}
 
@@ -253,14 +295,14 @@ async def talk(
         if result.returncode != 0 or not output_path.exists() or output_path.stat().st_size < 44:
             raise HTTPException(status_code=422, detail="Could not read that recording. Please try again.")
 
-        transcript, detected_lang = transcribe_wav(str(output_path), lang=lang)
+        normalized_lang = normalize_lang(lang)
+        transcript, detected_lang = transcribe_wav(str(output_path), lang=normalized_lang)
         if not transcript:
             raise HTTPException(status_code=422, detail="I couldn't hear any words. Please try again.")
         if len(transcript) > MAX_TEXT_CHARS:
             transcript = transcript[:MAX_TEXT_CHARS]
 
-        explicit = normalize_lang(lang)
-        effective_lang = explicit if explicit != "auto" else detected_lang
+        effective_lang = normalized_lang if normalized_lang != "auto" else detected_lang
         answer = process_message(
             sid,
             transcript,

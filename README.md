@@ -27,17 +27,21 @@ sahaaya-platform/
 │   ├── index.html             # Responsive single-page UI + connection & care dialogs
 │   └── styles.css             # Dark theme styling and connection status indicators
 └── server/
-    ├── ai_engine.py           # Mood classifier loader, faster-whisper STT, supportive reply engine
-    ├── database.py            # Opt-in SQLite WAL message store (server/data/sahaaya.sqlite3)
-    ├── main.py                # FastAPI app, CORS, /api/* routes, ffmpeg audio normalization
+    ├── ai_engine.py           # Zero-template sahaaya.gguf LLM, calibrated mood classifier, Whisper STT & Piper TTS
+    ├── build_dataset.py       # Generates 50,000 deduplicated EN / ML / Manglish samples + stats JSON
+    ├── database.py            # SQLite WAL store for 10-message session history & emotional trajectory
+    ├── main.py                # FastAPI app, CORS, /chat, /talk, /tts, /health, ffmpeg audio normalization
     ├── requirements.txt       # Python backend dependencies
-    ├── safety.py              # Regex crisis detection & immediate helpline response
+    ├── safety.py              # Self-harm & violence crisis detection (Tele-MANAS, Kiran, 112)
     ├── setup.sh               # Linux setup helper (venv, pip install, ffmpeg check, training)
-    ├── train_classifier.py    # Trains TF-IDF + LogisticRegression mood classifier
+    ├── train_classifier.py    # Trains TF-IDF + Calibrated LinearSVC classifier on 50k samples
     ├── data/
-    │   └── mood_dataset.csv   # Labeled mood training examples
+    │   ├── dataset_stats.json # Stratified 80/20 split & category/language distribution summary
+    │   ├── mood_dataset.csv
+    │   └── sahaaya_dataset_50k.jsonl  # 50,000 EN, Malayalam & Manglish samples across 10 categories
     └── models/
-        └── .gitkeep           # Target directory for mood_classifier.joblib & cached models
+        ├── .gitkeep
+        └── mood_classifier.joblib        # Trained calibrated classifier model
 ```
 
 ### Client–Server Communication

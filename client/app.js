@@ -345,7 +345,11 @@
       throw new Error("Couldn’t reach your Sahaaya server. Check the server address and that both devices are on the same Wi-Fi.");
     }
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.detail || `The server returned an error (${response.status}).`);
+    if (!response.ok) {
+      const err = new Error(payload.detail || `The server returned an error (${response.status}).`);
+      err.status = response.status;
+      throw err;
+    }
     return payload;
   }
 
@@ -648,7 +652,12 @@
       }
       userBubble.textContent = "🎙 Voice message";
       addMessage("assistant", error.message);
-      setVoiceState(liveCallActive ? "listening" : "idle");
+      if (liveCallActive && (error?.status === 503 || !error?.status)) {
+        stopLiveVoiceCall();
+        showToast(error.message);
+      } else {
+        setVoiceState(liveCallActive ? "listening" : "idle");
+      }
       return null;
     }
   }
