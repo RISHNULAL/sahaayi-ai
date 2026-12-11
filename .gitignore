@@ -1,0 +1,11 @@
+﻿.venv/
+venv/
+__pycache__/
+*.pyc
+*.gguf
+*.onnx
+*.onnx.json
+*.joblib
+*.db
+*.sqlite3
+.env

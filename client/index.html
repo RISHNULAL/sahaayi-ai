@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09111e">
+  <meta name="description" content="A calm space to reflect, find a next step, and feel heard.">
+  <title>Sahaaya — Your Psych Mentor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Sahaaya home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="15"/><path d="M8 24h5l3-8 5 16 5-23 5 30 5-15 3 0"/><circle cx="24" cy="24" r="2.1" class="core"/></svg></span>
+        <span class="brand-name">sahaaya<span>.</span><small>YOUR PSYCH MENTOR</small></span>
+      </a>
+      <div class="topbar-right"><span class="local-status"><i></i> Private space</span><button class="icon-button" id="settingsBtn" aria-label="Open connection settings" title="Connection settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 0 0-1.77.57l-.05.07h-3.4l-.03-.08a1.7 1.7 0 0 0-1.43-1.15l-.1-.01-2.94 1.7-.06-.07a1.7 1.7 0 0 0-1.87-.34l-.08.04-2.4-2.4.04-.08a1.7 1.7 0 0 0-.34-1.87l-.06-.06 1.7-2.94.08.02a1.7 1.7 0 0 0 1.77-.57l.05-.07h3.4l.03.08a1.7 1.7 0 0 0 1.43 1.15l.1.01 2.94-1.7.06.07a1.7 1.7 0 0 0 1.87.34l.08-.04 2.4 2.4-.04.08z" transform="translate(0 -3) scale(.9)"/></svg></button></div>
+    </header>
+
+    <main class="layout">
+      <aside class="intro-panel">
+        <div class="eyebrow"><span></span> A MOMENT FOR YOU</div>
+        <h1>A little space<br>to <em>feel heard.</em></h1>
+        <p class="intro-copy">Whatever is on your mind, you can start right here. We’ll take it one step at a time.</p>
+        <div class="art-card" aria-hidden="true">
+          <div class="art-glow"></div>
+          <svg class="mind-art" viewBox="0 0 360 310" fill="none">
+            <circle cx="180" cy="151" r="85" stroke="url(#ring)" stroke-width="1.5" opacity=".8"/>
+            <circle cx="180" cy="151" r="109" stroke="url(#ring)" stroke-width=".8" opacity=".28"/>
+            <path d="M74 151c22-1 19-20 37-20s12 39 29 39 13-83 30-83 11 119 28 119 13-74 29-74 12 35 30 35 10-14 29-16" stroke="url(#wave)" stroke-width="2" stroke-linecap="round"/>
+            <path d="M90 188c20 0 20 10 39 10s16-28 34-28 14 42 32 42 15-35 34-35 14 14 39 14" stroke="url(#wave)" stroke-width="1.2" stroke-linecap="round" opacity=".45"/>
+            <circle cx="180" cy="151" r="5" fill="#4ed5dc"/><circle cx="180" cy="151" r="12" fill="#4ed5dc" opacity=".12"/>
+            <circle cx="95" cy="151" r="3" fill="#4cbce0"/><circle cx="265" cy="151" r="3" fill="#5fe0ba"/>
+            <defs><linearGradient id="ring" x1="70" y1="100" x2="300" y2="215"><stop stop-color="#44bce8"/><stop offset="1" stop-color="#54dbad"/></linearGradient><linearGradient id="wave" x1="70" y1="150" x2="290" y2="150"><stop stop-color="#45b8ed"/><stop offset="1" stop-color="#57d9b2"/></linearGradient></defs>
+          </svg>
+          <div class="art-caption"><span class="pulse"></span> Here with you, at your pace</div>
+        </div>
+        <div class="comfort-note"><span class="comfort-icon">✳</span><div><strong>Small steps count.</strong><span>You don’t need the perfect words to begin.</span></div></div>
+      </aside>
+
+      <section class="chat-panel" aria-label="Conversation with Sahaaya">
+        <div class="chat-heading"><div><div class="assistant-label"><span class="avatar-mini">✳</span> SAHAAYA <span class="online-dot"></span></div><p>Your conversation</p></div><button class="text-button" id="newChatBtn" title="Clear this conversation">New conversation <span>↗</span></button></div>
+        <div class="privacy-strip"><svg viewBox="0 0 16 16"><path d="M8 1.5 13 3v4.1c0 3.2-2.1 5.6-5 7.4-2.9-1.8-5-4.2-5-7.4V3z"/><path d="m5.6 7.8 1.5 1.5 3.4-3.4"/></svg><span>Your messages stay in this browser unless you choose to save them.</span><button id="privacyInfo" aria-label="Learn about privacy">i</button></div>
+        <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions text">
+          <div class="message-row assistant-row"><div class="message-avatar">✳</div><div class="message-content"><div class="message-meta">Sahaaya <span>just now</span></div><div class="bubble assistant-bubble">Hi, I’m glad you’re here. This is a gentle, judgment-free space to check in. <br><br>What’s been on your mind lately?</div></div></div>
+          <div class="suggestions" id="suggestions"><span class="suggestion-label">NOT SURE WHERE TO START?</span><div class="suggestion-list"><button class="suggestion">I’ve been feeling overwhelmed</button><button class="suggestion">Help me unwind for a moment</button><button class="suggestion">I just need to talk</button></div></div>
+        </div>
+        <div class="typing" id="typing" hidden><span></span><span></span><span></span><small>Sahaaya is listening</small></div>
+        <div class="composer-wrap"><form class="composer" id="chatForm"><label class="sr-only" for="messageInput">Write a message</label><textarea id="messageInput" rows="1" maxlength="4000" placeholder="Share what’s on your mind…" required></textarea><div class="composer-actions"><div class="input-hint"><span class="enter-icon">↵</span> Enter to send <span class="hint-divider">·</span> Shift + Enter for a new line</div><div class="action-buttons"><button class="mic-button" type="button" id="micBtn" aria-label="Record a voice message" title="Record voice message"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></svg></button><button class="send-button" type="submit" id="sendBtn" aria-label="Send message"><svg viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8zM7 12h14"/></svg></button></div></div></form><div class="disclaimer">Sahaaya is a supportive companion, not a substitute for professional care. <button id="helpBtn">Get help</button></div></div>
+      </section>
+    </main>
+    <footer class="footer"><span>© SAHAAYA</span><span>Made for the moments in between.</span><button id="saveToggle" class="save-toggle" aria-pressed="false"><span class="toggle"></span> Save this conversation</button></footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="settingsDialog" class="dialog"><form method="dialog" id="settingsForm" novalidate><button type="button" class="dialog-close" id="closeSettingsBtn" aria-label="Close">×</button><div class="eyebrow"><span></span> CONNECTION</div><h2>Connect to your Sahaaya server</h2><p>Enter the server’s local Wi-Fi address. Messages are sent directly to that device.</p><label class="field-label" for="serverUrl">Server address</label><input id="serverUrl" type="url" placeholder="http://192.168.137.x:8000" autocomplete="url"><div class="dialog-actions"><button type="button" class="secondary-button" id="cancelSettingsBtn">Cancel</button><button type="submit" class="primary-button" id="saveServerBtn" value="save">Save address</button></div></form></dialog>
+  <dialog id="infoDialog" class="dialog"><form method="dialog"><button class="dialog-close" aria-label="Close">×</button><div class="eyebrow"><span></span> A NOTE ON CARE</div><h2>You deserve support.</h2><p>Sahaaya is an AI wellness companion, not a therapist or emergency service. If you might be in immediate danger, call your local emergency number or go to an emergency department. In the US or Canada, call or text 988. In India, call Tele-MANAS at 14416. Elsewhere, visit <a href="https://findahelpline.com" target="_blank" rel="noopener">findahelpline.com</a>.</p><div class="dialog-actions"><button class="primary-button" value="close">Got it</button></div></form></dialog>
+</body>
+</html>
