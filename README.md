@@ -8,15 +8,12 @@
 
 ## 1. Key Features
 
-- **Privacy-First Local Hosting:** All inference, transcription, and optional session storage run on your own hardware over HTTP on your local network—zero external cloud APIs for chat or audio.
-- **Real-Time Mood Classification:** A lightweight `scikit-learn` TF-IDF + Logistic Regression pipeline (`server/train_classifier.py` → `server/models/mood_classifier.joblib`) trained on `server/data/mood_dataset.csv` classifies incoming messages (`positive`, `neutral`, `anxious`, `low`) with confidence scores.
-- **High-Precision Safety & Crisis Detection:** Regex-based crisis screening (`server/safety.py`) intercepts high-risk cues before response generation and immediately returns grounded human-support resources (`988`, India Tele-MANAS `14416`, `findahelpline.com`).
-- **Offline Voice-to-Text (`POST /api/voice`):** Accepts WebM/OGG/WAV/MP4/MP3 browser recordings (up to 12 MB / 120 s), normalizes audio with `ffmpeg` to 16 kHz mono PCM WAV, and transcribes speech locally on CPU via `faster-whisper` (`tiny`, `int8`).
-- **Opt-In Ephemeral Persistence:** Conversation saving is off by default (`sahaaya.save` in the browser). When enabled, messages are stored locally in SQLite (`server/database.py`) and can be cleared per session via `DELETE /api/history/{session_id}`.
-- **Distributed LAN / Hotspot Client:** Serve the static frontend from any browser device and connect to your backend host over Wi-Fi/hotspot via `DEFAULT_SERVER` in `client/app.js` or the in-app **Connection Settings** modal (`#settingsBtn` / `#settingsDialog`).
-
-> **Current Implementation Note & Planned Extensions:**  
-> In the current codebase, `generate_reply()` in `server/ai_engine.py` uses deterministic mood- and keyword-guided supportive templates, and voice interaction supports local speech-to-text (`faster-whisper`) returning text replies. Local GGUF LLM inference (`sahaaya.gguf` / `llama-cpp-python`) and offline speech synthesis with Piper TTS (`en_US-amy-medium.onnx`) are **not yet wired** into `server/ai_engine.py` or `server/requirements.txt` and are noted here as planned extensions.
+- **Local LLM Inference & Multi-Turn Memory (`server/ai_engine.py`, `server/database.py`):** Supports local GGUF inference (`server/models/sahaaya.gguf` via `llama-cpp-python`) with a warm, spoken-friendly mentor system prompt and per-session multi-turn context (last 10 turns / 20 messages kept in ephemeral memory, or persisted to SQLite when opted in), plus a context-aware bilingual fallback when no GGUF model is loaded.
+- **Bilingual English & Malayalam (`ml_IN`) Support:** Automatically detects Malayalam script (`\u0D00`–`\u0D7F`) or uses the UI language switcher (`EN | മലയാളം`) for transcription, replies, crisis responses, and speech synthesis.
+- **Offline Speech-to-Text & Piper TTS (`POST /talk`, `POST /tts`):** Converts browser audio via `ffmpeg` to 16 kHz mono WAV, transcribes speech with `faster-whisper` (`small`, `int8`), and synthesizes replies with `piper-tts` using `en_US-amy-medium.onnx` (English) or `ml_IN-meera-medium.onnx` (Malayalam).
+- **Hands-Free Live Voice Mode & Audio-Reactive Orb (`client/`):** Features a Web Audio API `AnalyserNode` waveform orb, automatic Voice Activity Detection (silence detection) for continuous live voice conversations, Push-to-Talk (`#micBtn`), an `Auto-Speak` toggle, and per-message speaker replay buttons.
+- **Real-Time Mood Classification & Crisis Safety (`server/safety.py`):** Classifies incoming mood (`mood_classifier.joblib`) and screens English and Malayalam crisis cues before reply generation, returning immediate helpline guidance (`988`, India Tele-MANAS `14416`, `findahelpline.com`).
+- **Distributed LAN / Hotspot Architecture:** Run the AI backend on a dedicated Linux server and connect from any browser client over Wi-Fi/hotspot via `DEFAULT_SERVER` in `client/app.js` or the header **Connection Settings** modal (`#settingsBtn`).
 
 ---
 
@@ -49,11 +46,12 @@ On page load, `client/app.js` resolves the server URL from `localStorage` (`saha
 
 | Method & Path | Purpose | Request / Response Summary |
 | :--- | :--- | :--- |
-| `GET /api/health` | Server health probe | Returns `{"status": "ok", "service": "sahaaya"}`. (`client/app.js` checks `/api/health` and falls back to `/health` on `404`.) |
-| `POST /api/chat` | Text conversation | JSON `{session_id, message, save_history}` → `{reply, mood, confidence, crisis}` |
-| `POST /api/voice` | Voice message & reply | `multipart/form-data` (`session_id`, `save_history`, `audio`) → `{transcript, reply, mood, confidence, crisis}` |
-| `GET /api/history/{session_id}` | Read saved session | Returns `{"messages": [...]}` when `SAHAAYA_HISTORY_ENABLED=true` (otherwise `403`) |
-| `DELETE /api/history/{session_id}` | Erase session history | Deletes stored rows for `session_id` and returns `{"deleted": true}` |
+| `GET /health` *(and `/api/health`)* | Server health probe | Returns `{"status": "ok", "service": "sahaaya"}`. |
+| `POST /chat` *(and `/api/chat`)* | Text conversation | JSON `{session_id, message, lang, speak, save_history}` → `{reply, mood, confidence, crisis, lang, audio_base64}` |
+| `POST /talk` *(and `/api/talk`, `/api/voice`)* | Voice conversation turn | `multipart/form-data` (`file`, `lang`, `session_id`, `save_history`) → `{transcript, reply, mood, confidence, crisis, audio_base64, lang}` |
+| `POST /tts` *(and `/api/tts`)* | On-demand speech synthesis | JSON `{text, lang}` → `{audio_base64, lang, mime_type: "audio/wav"}` |
+| `GET /history/{session_id}` *(and `/api/history/{session_id}`)* | Read saved session | Returns `{"messages": [...]}` when `SAHAAYA_HISTORY_ENABLED=true` (otherwise `403`) |
+| `DELETE /history/{session_id}` *(and `/api/history/{session_id}`)* | Erase session history | Clears both ephemeral memory and SQLite rows for `session_id` |
 
 ---
 
@@ -109,11 +107,14 @@ chmod +x setup.sh
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `SAHAAYA_ALLOWED_ORIGINS` | `*` | Comma-separated CORS origins allowed by FastAPI |
-| `SAHAAYA_WHISPER_MODEL` | `tiny` | `faster-whisper` model size/name cached in `server/models/` |
-| `SAHAAYA_HISTORY_ENABLED` | `false` | Enables `GET /api/history/{session_id}` when set to `true` |
+| `SAHAAYA_WHISPER_MODEL` | `small` | `faster-whisper` model size/name cached in `server/models/` |
+| `SAHAAYA_LLM_MODEL` | `server/models/sahaaya.gguf` | Path to local GGUF model for `llama-cpp-python` |
+| `SAHAAYA_PIPER_EN_MODEL` | `server/models/en_US-amy-medium.onnx` | Piper ONNX voice model for English |
+| `SAHAAYA_PIPER_ML_MODEL` | `server/models/ml_IN-meera-medium.onnx` | Piper ONNX voice model for Malayalam |
+| `SAHAAYA_HISTORY_ENABLED` | `false` | Enables `GET /history/{session_id}` when set to `true` |
 | `SAHAAYA_DB_PATH` | `server/data/sahaaya.sqlite3` | Custom path for the SQLite conversation database |
 
-> **Note on Planned Local LLM / TTS Models:** If you extend `server/ai_engine.py` in the future with `llama-cpp-python` and Piper TTS, place your GGUF model (`sahaaya.gguf`) and Piper ONNX voice files (`en_US-amy-medium.onnx` / `.onnx.json`) inside `server/models/`.
+> **Local Models Directory (`server/models/`):** Place `sahaaya.gguf`, `en_US-amy-medium.onnx` (+ `.onnx.json`), and `ml_IN-meera-medium.onnx` (+ `.onnx.json`) inside `server/models/` for full local LLM and bilingual Piper TTS support.
 
 ---
 
