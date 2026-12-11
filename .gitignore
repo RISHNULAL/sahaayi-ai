@@ -9,3 +9,17 @@ __pycache__/
 *.db
 *.sqlite3
 .env
+
+# Local AI models, virtual environments & runtime databases
+.venv/
+venv/
+__pycache__/
+*.pyc
+server/models/*.gguf
+server/models/*.onnx
+server/models/*.onnx.json
+server/models/*.joblib
+server/data/*.jsonl
+*.db
+*.sqlite
+*.sqlite3
